@@ -337,7 +337,7 @@ function ritaTimmar(){
 // ---------- Priser och effekter ----------
 // Ritar i en behallare med egen tooltip. bars ritas som staplar, lines som linjer.
 function ritaChart(elId, cfg){
-  const W=720, H=cfg.hojd||130, L=30, R=6, T=8, B=18;
+  const W=720, H=cfg.hojd||130, L=30, R=6, T=cfg.topp||8, B=18;
   const lines = cfg.lines||[];
   const alla = [].concat(cfg.bars?cfg.bars.v:[], ...lines.map(l=>l.v)).filter(v=>v!==null && v!==undefined && !isNaN(v));
   const lo = Math.min(0, ...alla), hi = Math.max(...alla, .001);
@@ -345,19 +345,33 @@ function ritaChart(elId, cfg){
   const step = (W-L-R)/n;
   const xc = i => L + step*(i+.5);
   const y  = v => T + (H-T-B)*(1-(v-lo)/((hi-lo)||1));
+  const tom = v => v === null || v === undefined || isNaN(v);
 
   let s = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px">`;
-  s += `<text x="0" y="${y(hi)+4}" fill="var(--muted)" font-size="10">${hi.toFixed(1)}</text>`;
-  s += `<text x="0" y="${y(lo)+4}" fill="var(--muted)" font-size="10">${lo.toFixed(1)}</text>`;
-  s += `<line x1="${L}" y1="${y(Math.max(lo,0))}" x2="${W-R}" y2="${y(Math.max(lo,0))}" stroke="var(--border)"/>`;
+  if (cfg.stod){
+    // Stodlinjer med var sin etikett, i stallet for bara hogsta och lagsta
+    for (let v = Math.ceil(lo/cfg.stod - 1e-9)*cfg.stod; v <= hi + 1e-9; v += cfg.stod){
+      const noll = Math.abs(v) < 1e-9;
+      s += `<line x1="${L}" y1="${y(v).toFixed(1)}" x2="${W-R}" y2="${y(v).toFixed(1)}" stroke="var(--border)"${noll ? '' : ' opacity=".6"'}/>`;
+      s += `<text x="0" y="${(y(v)+4).toFixed(1)}" fill="var(--muted)" font-size="10">${(noll ? 0 : v).toFixed(1).replace('.', ',')}</text>`;
+    }
+  } else {
+    s += `<text x="0" y="${y(hi)+4}" fill="var(--muted)" font-size="10">${hi.toFixed(1)}</text>`;
+    s += `<text x="0" y="${y(lo)+4}" fill="var(--muted)" font-size="10">${lo.toFixed(1)}</text>`;
+    s += `<line x1="${L}" y1="${y(Math.max(lo,0))}" x2="${W-R}" y2="${y(Math.max(lo,0))}" stroke="var(--border)"/>`;
+  }
   if (cfg.bars){
     const bw = Math.max(.8, step*.8), y0 = y(Math.max(lo,0));
+    const rekt = (i, a, b, farg, op) => `<rect x="${(xc(i)-bw/2).toFixed(2)}" y="${Math.min(a,b).toFixed(1)}" `
+         + `width="${bw.toFixed(2)}" height="${Math.max(.8,Math.abs(b-a)).toFixed(1)}" fill="${farg}" opacity="${op}"/>`;
     cfg.bars.v.forEach((v,i) => {
-      if (v === null || v === undefined || isNaN(v)) return;
-      const yy = y(v);
-      s += `<rect x="${(xc(i)-bw/2).toFixed(2)}" y="${Math.min(yy,y0).toFixed(1)}" `
-         + `width="${bw.toFixed(2)}" height="${Math.max(.8,Math.abs(y0-yy)).toFixed(1)}" `
-         + `fill="${cfg.bars.c}" opacity="${cfg.bars.svag && cfg.bars.svag[i] ? '.4' : '.85'}"/>`;
+      if (tom(v)) return;
+      const svag = cfg.bars.svag && cfg.bars.svag[i];
+      const f = cfg.bars.fast ? cfg.bars.fast[i] : null;
+      if (tom(f)) { s += rekt(i, y0, y(v), cfg.bars.c, svag ? '.4' : '.85'); return; }
+      // Delad stapel: den fasta delen svag, resten ovanpa (nedat in i den vid negativt spotpris)
+      s += rekt(i, y0, y(f), cfg.bars.fastFarg, svag ? '.2' : '.4');
+      s += rekt(i, y(f), y(v), cfg.bars.c, svag ? '.4' : '.85');
     });
   }
   lines.forEach(se => {
@@ -368,6 +382,22 @@ function ritaChart(elId, cfg){
     });
     s += `<path d="${d}" fill="none" stroke="${se.c}" stroke-width="1.8"${se.dash ? ' stroke-dasharray="4 3"' : ''}/>`;
   });
+  // Varje dygns lagsta och hogsta stapel, ovanfor stapeln; mm[i] ar dygnet och om det ar prognos
+  if (cfg.bars && cfg.minmax){
+    const dygn = {};
+    cfg.bars.v.forEach((v,i) => {
+      if (tom(v)) return;
+      const d = dygn[cfg.minmax[i].dygn] = dygn[cfg.minmax[i].dygn] || { mn:i, mx:i };
+      if (v < cfg.bars.v[d.mn]) d.mn = i;
+      if (v > cfg.bars.v[d.mx]) d.mx = i;
+    });
+    Object.values(dygn).forEach(d => (d.mn === d.mx ? [d.mx] : [d.mn, d.mx]).forEach(i => {
+      const v = cfg.bars.v[i], f = cfg.bars.fast ? cfg.bars.fast[i] : null;
+      const xt = Math.min(W-R-16, Math.max(L+16, xc(i)));
+      s += `<text x="${xt.toFixed(1)}" y="${(Math.min(y(v), y(Math.max(0, tom(f) ? 0 : f)))-4).toFixed(1)}" fill="var(--fg)" font-size="11" text-anchor="middle">`
+         + `${cfg.minmax[i].prog ? '≈' : ''}${v.toFixed(2).replace('.', ',')}</text>`;
+    }));
+  }
   if (cfg.nu !== undefined && cfg.nu >= 0)
     s += `<line x1="${(L+step*cfg.nu).toFixed(1)}" y1="${T}" x2="${(L+step*cfg.nu).toFixed(1)}" y2="${H-B}" stroke="var(--now)" stroke-width="2"/>`;
   (cfg.times||[]).forEach((t,i) => { if (t)
@@ -375,7 +405,8 @@ function ritaChart(elId, cfg){
   s += '</svg>';
 
   const leg = (cfg.bars?[cfg.bars]:[]).concat(lines)
-    .map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('');
+    .map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')
+    + (cfg.bars && cfg.bars.fast ? `<span><i style="background:${cfg.bars.fastFarg};opacity:.8"></i>${cfg.bars.fastNamn}</span>` : '');
   const el = document.getElementById(elId);
   el.innerHTML = `<div class="chart" style="margin:0"><div class="cursor"></div>${s}</div>`
                + `<div class="legend">${leg}</div><div class="readout"></div>`;
@@ -436,13 +467,24 @@ function ritaPriser(){
   const lines = [{ n:'export', v: rows.map(r => r.prog ? null : r.exp), c:'var(--self)' }];
   if (harProg) lines.push({ n:'export, prognos', dash: true, c:'var(--self)',
     v: rows.map((r, i) => (r.prog || (rows[i+1] && rows[i+1].prog)) ? r.exp : null) });
+  // Importens fasta del (elskatt, ovriga avgifter, tariff) = import - moms x spot, dar spot =
+  // export - tillagget. Den ar det mesta av priset och doljer annars skillnaderna, som i widgeten
+  // Plan och priser (utkast 162-163). Sidan har inte appens installning elpris, sa den raknar
+  // med standardvardena; avviker installningen blir uppdelningen nagot fel, inte priset.
+  const MOMS = 1.25, EXP_TILLAGG = 0.104;
+  const fast = rows.map(r => (r.imp === null || r.exp === null || r.imp === undefined || r.exp === undefined)
+    ? null : r.imp - MOMS * (r.exp - EXP_TILLAGG));
+  const hogst = Math.max(...rows.flatMap(r => [r.imp, r.exp]).filter(v => v !== null && v !== undefined && !isNaN(v)), 0);
   ritaChart('ch-pris', {
-    bars:  { n:'import', v: rows.map(r => r.imp), c:'var(--discharge)', svag: rows.map(r => r.prog) },
+    bars:  { n:'import, spotdel', v: rows.map(r => r.imp), c:'var(--discharge)', svag: rows.map(r => r.prog),
+             fast, fastFarg:'#94a3b8', fastNamn:'skatt, avgifter, tariff' },
     lines,
     etikett: rows.map(r => r.prog ? 'prisprognos' : ''),
     times:  rows.map(r => r.k % 12 === 0 ? qH(r.k) : ''),
     times2: rows.map(r => kTid(r.k)),
-    nu: nuIndex(rows), hojd: 130,
+    nu: nuIndex(rows), hojd: 150, topp: 20,
+    stod: hogst < 1.5 ? 0.5 : 1,
+    minmax: rows.map(r => ({ dygn: Math.floor(r.k / 96), prog: !!r.prog })),
   });
 }
 
@@ -665,10 +707,22 @@ function renderaFranFalt(){
 const NAMN = { plan:'DP_Plan', debug:'DP_Debug', exec:'DP_Exec_Log' };
 function status(t, k){ const e=document.getElementById('conn-sum'); e.textContent=t; e.className=k||''; }
 
+// fetch med tidsgrans. En lokal adress (192.168... eller homeylocal.com) som inte nas, till
+// exempel fran mobilnatet, svarar aldrig, och utan grans stod sidan kvar pa "Homey" utan fel.
+const TIDSGRANS_MS = 15000;
+async function hamtaMedGrans(url, opt){
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), TIDSGRANS_MS);
+  try { return await fetch(url, { ...(opt||{}), signal: ac.signal }); }
+  catch(e){ throw ac.signal.aborted ? new Error(`inget svar på ${TIDSGRANS_MS/1000} s`) : e; }
+  finally { clearTimeout(t); }
+}
+const LOKAL = /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|[^/]*homeylocal\.com)/;
+
 async function hamta(bas, token, variant){
   const url = bas + '/api/manager/logic/variable' + (variant==='query' ? '?token='+encodeURIComponent(token) : '');
   const opt = variant==='query' ? {} : { headers:{ Authorization:'Bearer '+token } };
-  const r = await fetch(url, opt);
+  const r = await hamtaMedGrans(url, opt);
   if (!r.ok) throw new Error('HTTP '+r.status);
   return r.json();
 }
@@ -690,7 +744,7 @@ async function hamtaUtfall(){
 // Planen direkt fran appen Ferret EMS (läsväg med egen nyckel, inga Homey-rättigheter): samma
 // innehåll som variablerna DP_Plan, DP_Debug och DP_Exec_Log.
 async function hamtaFranApp(bas, nyckel){
-  const r = await fetch(bas + '/api/app/se.ferretems/plan?nyckel=' + encodeURIComponent(nyckel));
+  const r = await hamtaMedGrans(bas + '/api/app/se.ferretems/plan?nyckel=' + encodeURIComponent(nyckel));
   if (!r.ok) throw new Error('HTTP '+r.status);
   const j = await r.json();
   if (!j.ok) throw new Error(j.fel || 'okänt fel');
@@ -702,7 +756,10 @@ async function hamtaNu(){
   const token = document.getElementById('c-token').value.trim();
   const planKey = document.getElementById('c-plankey').value.trim();
   if (!bas || (!token && !planKey)) { status('fyll i adress och nyckel eller token','bad'); return; }
+  if (!/uppdaterad/.test(document.getElementById('conn-sum').textContent)) status('hämtar …','');
   const fel = [];
+  // Utanfor hemmets nat nas bara Homeys molnadress
+  const tips = () => LOKAL.test(bas) ? '<br>Adressen är lokal och nås bara hemma. Använd Homeys molnadress, https://&lt;homeyns id&gt;.connect.athom.com.' : '';
   // Appens nyckel först; misslyckas den används Homeys variabler om en token finns
   if (planKey){
     try {
@@ -720,7 +777,7 @@ async function hamtaNu(){
   }
   if (!token){
     status('ingen kontakt','bad');
-    document.getElementById('conn-log').innerHTML = fel.join('<br>');
+    document.getElementById('conn-log').innerHTML = fel.join('<br>') + tips();
     document.getElementById('d-conn').open = true;
     return;
   }
@@ -746,7 +803,7 @@ async function hamtaNu(){
     } catch(e){ fel.push(`${v}: ${e.message}`); }
   }
   status('ingen kontakt','bad');
-  document.getElementById('conn-log').innerHTML = fel.join('<br>');
+  document.getElementById('conn-log').innerHTML = fel.join('<br>') + tips();
   document.getElementById('d-conn').open = true;
 }
 
