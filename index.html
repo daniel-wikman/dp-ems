@@ -195,6 +195,9 @@ const qH = q => String(Math.floor((((q%96)+96)%96)/4)).padStart(2,'0');
 const qT = q => `${String(Math.floor((((q%96)+96)%96)/4)).padStart(2,'0')}:${String(((q%4)+4)%4*15).padStart(2,'0')}`;
 const kr = v => (v<0?'−':'') + Math.abs(v).toFixed(2).replace('.',',');
 let PLAN = null, DBG = null, UTFALL = [];
+// Det manuella batterilaget ur appens lasvag (utkast 266): { mode, kw, till, text } eller null
+let MANUELLT = null;
+const klockslag = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
 
 function kort(k, v, u, sub){
   return `<div class="kpi"><div class="k">${k}</div><div class="v">${v}<span class="u">${u||''}</span></div>`
@@ -213,13 +216,21 @@ function ritaStatus(){
   const spann = a => (a && a.length)
     ? `${kr(Math.min(...a))} – ${kr(Math.max(...a))}` : '';
 
+  // Ett manuellt lage galler i stallet for planens forsta kvart (utkast 266)
+  const m = MANUELLT;
   document.getElementById('kpi').innerHTML =
-      kort('Läge nu', p.mode + (p.power ? ' ' + p.power : ''), p.power ? 'kW' : '')
+      (m ? kort('Läge nu', m.mode + (m.kw ? ' ' + m.kw : ''), m.kw ? 'kW' : '', m.till ? `manuellt till ${klockslag(m.till)}` : 'manuellt tills vidare')
+         : kort('Läge nu', p.mode + (p.power ? ' ' + p.power : ''), p.power ? 'kW' : ''))
     + kort('Batteri', p.soc, '%')
     + kort('Köpa', impNu === null ? '–' : kr(impNu), 'kr', spann(DBG && DBG.imp))
     + kort('Sälja', expNu === null ? '–' : kr(expNu), 'kr', spann(DBG && DBG.exp));
 
   const i = PLAN.findIndex(e => e.mode !== p.mode || e.power !== p.power);
+  if (m) {
+    document.getElementById('next').innerHTML = `Manuellt: <b>${m.text}</b>. `
+      + (m.till ? `Planen tar över <b>${klockslag(m.till)}</b>.` : 'Planen tar över när du väljer Auto.');
+    return;
+  }
   document.getElementById('next').innerHTML = i < 0
     ? 'Ingen ändring inom horisonten.'
     : `Nästa byte <b>${qT(PLAN[i].q)}</b> till <b>${PLAN[i].mode}${PLAN[i].power ? ' ' + PLAN[i].power + ' kW' : ''}</b>`;
@@ -504,7 +515,8 @@ function byggDygn(){
     if (!r) { rows.push({ k, faktisk:true, sol:null, batt:null, grid:null, last:null, soc:null, mode:null, imp:null, exp:null }); continue; }
     const pv = n(r.pv)*4, bi = n(r.battIn)*4, bu = n(r.battUt)*4, im = n(r.import)*4, ex = n(r.export)*4;
     rows.push({ k, faktisk:true, sol:pv, batt:bi-bu, grid:im-ex, last:pv+im+bu-bi-ex, soc:n(r.soc),
-                mode: r.lage || null, power: null,
+                // Ett manuellt lage loggas "Charge (manuellt)" (utkast 266); fargen ar lagets
+                mode: r.lage ? String(r.lage).replace(/ \(manuellt\)$/, '') : null, power: null,
                 imp: r.impPris === '' ? null : n(r.impPris), exp: r.expPris === '' ? null : n(r.expPris) });
   }
   PLAN.forEach((e,i) => rows.push({
@@ -764,6 +776,7 @@ async function hamtaNu(){
   if (planKey){
     try {
       const j = await hamtaFranApp(bas, planKey);
+      MANUELLT = j.manuellt || null;
       document.getElementById('raw-plan').value  = j.plan  || '';
       document.getElementById('raw-debug').value = j.debug || '';
       document.getElementById('raw-exec').value  = j.exec  || '';
@@ -786,6 +799,7 @@ async function hamtaNu(){
   for (const v of varianter){
     try {
       const data = await hamta(bas, token, v);
+      MANUELLT = null;
       const val = {}; Object.values(data).forEach(x => val[x.name] = x.value);
       document.getElementById('raw-plan').value  = val[NAMN.plan]  || '';
       document.getElementById('raw-debug').value = val[NAMN.debug] || '';
