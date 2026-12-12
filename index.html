@@ -682,6 +682,8 @@ function ritaModeller(){
   if (DBG.matt) { ch('baslast nu', DBG.matt.baslastNu + ' kW'); ch('obs', DBG.matt.baslastObs);
                   ch('varmvatten', DBG.matt.vvDygn + ' kWh/dygn'); }
   if (DBG.ev)   { ch('elbil', DBG.ev.mode + (DBG.ev.tillganglig ? '' : ' (otillgänglig)')); }
+  // Laddbox 2 (utkast 302): bilens planerade energi som planen raknar med, bara nar den finns
+  if (DBG.ev && DBG.ev.andraKwh) ch('elbil 2', DBG.ev.andraKwh + ' kWh planerat');
   if (DBG.termPrice !== undefined) ch('terminalpris', kr(DBG.termPrice) + ' kr');
   if (DBG.ms !== undefined) ch('beräkning', DBG.ms + ' ms');
   document.getElementById('modeller').innerHTML = `<div class="chips">${c.join('')}</div>`;
